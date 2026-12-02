@@ -1,0 +1,59 @@
+# Build on Linux (sharp needs Linux binaries) and push the standalone app to Hawk Host over SSH.
+# Off until repo variable HAWKHOST_HOST is set. Setup: README.md → "Deploy lên Hawk Host".
+name: Deploy Hawk Host
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-hawkhost
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ vars.HAWKHOST_HOST != '' }}
+    runs-on: ubuntu-latest
+    env:
+      NEXT_OUTPUT: standalone
+      # Read at build time: prerendered pages and next.config headers bake these in.
+      SITE_NAME: ${{ vars.SITE_NAME }}
+      SITE_URL: ${{ vars.SITE_URL }}
+      SITE_STAGE: ${{ vars.SITE_STAGE }}
+      AMAZON_TAG: ${{ vars.AMAZON_TAG }}
+      IHERB_RCODE: ${{ vars.IHERB_RCODE }}
+      APP_DIR: ${{ vars.HAWKHOST_APP_DIR || 'guruhealthline' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Assemble standalone bundle
+        run: |
+          cp -r .next/static .next/standalone/.next/static
+          cp -r public .next/standalone/public
+
+      - name: Upload over SSH
+        env:
+          SSH_KEY: ${{ secrets.HAWKHOST_SSH_KEY }}
+          HOST: ${{ vars.HAWKHOST_HOST }}
+          USER: ${{ vars.HAWKHOST_USER }}
+          PORT: ${{ vars.HAWKHOST_PORT || '22' }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$PORT" "$HOST" >> ~/.ssh/known_hosts
+          SSH="ssh -i ~/.ssh/id_deploy -p $PORT"
+          # tmp/ and logs belong to cPanel/Passenger; keep them.
+          rsync -az --delete -e "$SSH" \
+            --exclude tmp/ --exclude '*.log' --exclude .htaccess \
+            .next/standalone/ "$USER@$HOST:$APP_DIR/"
+          $SSH "$USER@$HOST" "mkdir -p $APP_DIR/tmp && touch $APP_DIR/tmp/restart.txt"
