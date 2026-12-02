@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "createdAt": "2026-12-02T16:26:50.904Z",
+        "reason": "agent triage: .sfacts-title copies the FDA Supplement Facts label, which is set in Helvetica/Arial-style type; not a brand font choice"
+      }
+    ]
+  }
+}
