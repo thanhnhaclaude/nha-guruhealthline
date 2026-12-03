@@ -1,0 +1,58 @@
+# Weekly: move every dependency to its newest patch/minor release, check the site still
+# builds and serves, then push. Hostinger redeploys on the push.
+# `npm audit` alone is not enough: Hostinger's scanner lists advisories days before npm knows them.
+name: Security patch
+
+on:
+  schedule:
+    - cron: "0 9 * * 1" # Mondays 09:00 UTC (16:00 Vietnam, night in the US)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency: security-patch
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - run: npm update --save # stays inside the ^ ranges in package.json: never a new major version
+      - run: npm run build
+
+      - name: Smoke test the built site
+        run: |
+          npm start &
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 1; done
+          for p in / /sleep/ /shop/ /cart/ /robots.txt /sitemap.xml; do
+            curl -sf -o /dev/null "http://localhost:3000$p" || { echo "FAILED $p"; exit 1; }
+          done
+
+      - name: Commit and push
+        id: push
+        run: |
+          if git diff --quiet; then echo "Nothing to update."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "fix(deps): weekly security patch"
+          git push
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy to Hawk Host (a push by this bot does not start other workflows)
+        if: steps.push.outputs.pushed == 'true' && vars.HAWKHOST_HOST != ''
+        run: gh workflow run deploy-hawkhost.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # Fails the run (GitHub emails the owner) when a vulnerability needs a new major version.
+      - name: Report what could not be patched
+        run: npm audit
